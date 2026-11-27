@@ -1,8 +1,9 @@
 # Performance
 
-This page covers what decides the speed and memory use of `tensordev`: the native CPU kernels,
-device placement, the `execution` argument, JIT compilation, and the memory of plans, long paths
-and gradients. The last section shows benchmark tables and how to reproduce them.
+This page covers what decides the speed and memory use of `tensordev`: the choice of an execution
+path, the native CPU kernels, device placement, the `execution` argument, JIT compilation, and the
+memory of plans, long paths and gradients. The last section shows benchmark tables and how to
+reproduce them.
 
 The examples use this setup:
 
@@ -16,6 +17,31 @@ from tensordev.util import random_trigonometric_polynomial_paths
 
 X = random_trigonometric_polynomial_paths(batch=4, steps=32, dim=2, key=0)
 ```
+
+## Choosing an execution path
+
+A signature of increments $\Delta_1,\dots,\Delta_S$ is computed in one of three ways:
+
+- **Scan**, the default (`parallel=False`): $S_k=S_{k-1}\otimes\exp(\Delta_k)$ for
+  $k=1,\dots,S$ in one loop. It keeps one running tensor per path, and its $S$ steps run one
+  after another.
+- **`parallel=True`**: the factors $\exp(\Delta_1),\dots,\exp(\Delta_S)$ are formed first and
+  multiplied in a balanced tree of depth $\lceil\log_2 S\rceil$. There are fewer sequential
+  steps, but the factors and partial products take memory of the order of $S\cdot P$ for $P$
+  coordinates ([Long paths and gradients](#long-paths-and-gradients)), and compilation takes
+  longer.
+- **`execution="wordwise"`**: the [wordwise kernel](#wordwise-gpu-execution) on one NVIDIA GPU,
+  for eager calls without derivatives.
+
+FSSK signatures and states use the scan or the wordwise kernel. Measured with paths of 200 steps
+in float32 unless noted, on an Apple M3 and an NVIDIA A40:
+
+| Situation | Path | Measurements |
+|---|---|---|
+| CPU | Scan | `parallel=True` takes 3–15 times as long, its gradients 6–12 times, and at batch 32 it needs 310–360 times the memory. |
+| NVIDIA GPU, eager signature | `execution="wordwise"` | 0.6–1.2 ms against 1.6–18 ms for the jitted scan (batch 1 and 32, 2–20 letters); `parallel=True` is faster only where it takes less than 0.65 ms. In float64 at batch 32, 2.2–2.9 times faster than the scan. |
+| NVIDIA GPU, eager `q = 1` FSSK | `execution="wordwise"` at state dimension 3; at state dimension 8 only in float32 up to truncation 8 | State dimension 3: 1.7–11 times faster than the scan (truncation 4–12). State dimension 8: faster only in float32 up to truncation 8, at truncation 12 slower by 1.6 (float32) and 3.2 (float64). |
+| GPU under `jax.jit`, `jax.grad` or `jax.vmap`, or a GPU without wordwise support | `parallel=True` for small batches, the scan for large batches and long paths | Gradients at batch 1 are 1.1–23 times faster than with the scan, at batch 32 between 0.3 and 9 times as fast. Gradients with `parallel=True` compile in 13–520 s, against at most 12 s with the scan. |
 
 ## Native CPU kernels
 
