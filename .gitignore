@@ -24,6 +24,7 @@ start_jupyter_singlethread.sh
 
 # Test / coverage caches
 .pytest_cache/
+.jax_cache/
 .coverage
 .coverage.*
 htmlcov/

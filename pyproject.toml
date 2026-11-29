@@ -45,6 +45,7 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "pytest>=7.0",
+    "pytest-xdist>=3",
     "jaxtyping>=0.2",
 ]
 rough = [

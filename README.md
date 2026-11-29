@@ -518,6 +518,10 @@ from tensordev.util import (
 pytest tests/
 ```
 
+With the `test` extras, `pytest -n 4 --dist worksteal tests/` runs the tests in four processes.
+Compiled programs are kept in `.jax_cache/` between runs; `JAX_COMPILATION_CACHE_DIR` sets
+another location.
+
 Tests are organized by subpackage:
 
 ```text
