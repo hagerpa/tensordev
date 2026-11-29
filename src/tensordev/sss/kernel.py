@@ -399,8 +399,9 @@ class FSSK:
             quad_order=self.quad_order,
             dtype=real_dtype,
         )
-        psi_flat = eval_psi(self.Lambda, dt_flat, zeta_c, slope, gamma, r, dtype=real_dtype)
-        E_flat, phi_flat = eval_phi(self.Lambda, dt_flat, zeta_c, slope, gamma, u, r, dtype=real_dtype)
+        E_flat, phi1_flat = self.Lambda._operators(dt_flat, dtype=real_dtype, kinds=("expm", "phi1"))
+        psi_flat = eval_psi(phi1_flat, dt_flat, zeta_c, slope, gamma, r)
+        phi_flat = eval_phi(zeta_c, slope, gamma, u, r)
 
         batch_shape = dt_arr.shape
         R = self.state_dim
@@ -535,9 +536,9 @@ def prepare_coef(
     return zeta_c, slope, gamma, r, u
 
 
-@partial(jax.jit, static_argnames=("rho", "dtype"))
+@partial(jax.jit, static_argnames=("rho",))
 def eval_psi(
-        lam: Lambda,
+        phi1_dt: Array | None,
         dt_flat: Array,
         zeta_c: Array,
         slope: Array,
@@ -545,11 +546,11 @@ def eval_psi(
         r: Array,
         *,
         rho: int = 0,
-        dtype: jnp.dtype,
 ) -> Array:
     """Compute normalized rho-weighted psi coefficients.
 
-    Returns shape ``(B, M, R)``.
+    ``phi1_dt`` is ``phi_1(-dt * Lambda)`` of shape ``(B, R, R)``, the coefficient of the empty
+    word for ``rho == 0``; other ``rho`` do not use it. Returns shape ``(B, M, R)``.
     """
     ez = jnp.exp(zeta_c)
     inv_z = 1.0 / zeta_c
@@ -574,7 +575,6 @@ def eval_psi(
         )
 
     if rho == 0:
-        phi1_dt = lam.phi1(dt_flat, dtype=jnp.dtype(dtype))  # (B, R, R)
         psi_empty = jnp.sum(phi1_dt, axis=-2)  # (B, R)
     else:
         psi_empty = jnp.sum(
@@ -608,24 +608,16 @@ def eval_psi(
         axis=1,
     )  # (B, M, R)
 
-@partial(jax.jit, static_argnames=("dtype",))
+@jax.jit
 def eval_phi(
-        lam: Lambda,
-        dt_flat: Array,
         zeta_c: Array,
         slope: Array,
         gamma: Array,
         u: Array,
         r: Array,
-        *,
-        dtype: jnp.dtype,
-) -> tuple[Array, Array]:
-    """Compute the propagator E and normalized phi coefficients.
-
-    Returns ``(E, phi)`` with shapes ``(B, R, R)`` and ``(B, n, M, R, R)``.
-    """
+) -> Array:
+    """Compute normalized phi coefficients, shape ``(B, n, M, R, R)``."""
     omega = jnp.exp(zeta_c) * slope
-    E = lam.expm(dt_flat, dtype=jnp.dtype(dtype))  # (B, R, R)
     outer = u[:, :, :, :, None] * r[:, :, None, None, :]  # (m, B, n, R, R)
     phi = jnp.sum(
         2.0
@@ -636,7 +628,7 @@ def eval_phi(
         ),
         axis=1,
     )  # (M, B, n, R, R)
-    return E, jnp.transpose(phi, (1, 2, 0, 3, 4))  # (B, n, M, R, R)
+    return jnp.transpose(phi, (1, 2, 0, 3, 4))  # (B, n, M, R, R)
 
 
 def _complex_dtype_for(dtype: jnp.dtype) -> jnp.dtype:

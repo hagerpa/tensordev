@@ -1050,14 +1050,13 @@ class FSSKConvolutionKernel(ConvolutionKernel):
         )
 
         psi_flat = eval_psi(
-            self.lam,
+            self.lam.phi1(h_flat, dtype=real_dtype) if rho_int == 0 else None,
             h_flat,
             zeta_c,
             slope,
             gamma,
             r,
             rho=rho_int,
-            dtype=real_dtype,
         )  # (B, M, R)
 
         E_flat = self.lam.expm(

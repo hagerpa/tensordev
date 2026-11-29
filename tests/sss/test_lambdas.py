@@ -87,6 +87,16 @@ def test_dense_lambda_operators_branch_once_for_any_squaring_count(method, order
     assert _branches(jax.make_jaxpr(operator)(dt).jaxpr) == [False]
 
 
+@pytest.mark.parametrize("dt", [[0.1], [0.1, 3.0], [0.1, 1e6]])
+def test_dense_lambda_evaluates_expm_and_phi1_in_one_squaring(dt):
+    lam = DenseLambda(jnp.asarray([[1.0, 0.4], [-0.3, 2.0]]))
+    dt = jnp.asarray(dt)
+    operators = lambda h: lam._operators(h, dtype=h.dtype, kinds=("expm", "phi1"))
+    for together, alone in zip(operators(dt), (lam.expm(dt), lam.phi1(dt))):
+        _assert_allclose(together, alone, atol=1e-15, rtol=1e-14)
+    assert _branches(jax.make_jaxpr(operators)(dt).jaxpr) == [False]
+
+
 @pytest.mark.parametrize("transpose", [False, True])
 @pytest.mark.parametrize("dt", [0.2, jnp.asarray([0.1, 0.3, 0.7])])
 def test_dense_lambda_shifted_solves_match_direct_linear_solve(dt, transpose):

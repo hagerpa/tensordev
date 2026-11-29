@@ -279,10 +279,10 @@ def _pade_eval(B: Array, B2: Array, B4: Array, B6: Array,
 
 
 @partial(jax.jit, static_argnames=("order",))
-def _phi(A: Array, *, order: int) -> Array:
-    r"""Return :math:`\varphi_k(A)` for a batch of matrices, :math:`k` = ``order`` :math:`\in\{0,1,2\}`.
+def _phi(A: Array, *, order: int) -> tuple[Array, ...]:
+    r"""Return :math:`(\varphi_0(A),\dots,\varphi_k(A))` for a batch of matrices, :math:`k` = ``order``.
 
-    With :math:`\varphi_0=\exp`, :math:`s=\max(0,\lceil\log_2\|A\|_1\rceil)` and
+    With :math:`k\le2`, :math:`\varphi_0=\exp`, :math:`s=\max(0,\lceil\log_2\|A\|_1\rceil)` and
     :math:`C=2^{-s}A`, the [6/6] Padé approximants of :math:`\varphi_1(C)` and
     :math:`\varphi_2(C)` and :math:`e^C=I+C\varphi_1(C)` are doubled :math:`s` times by
 
@@ -329,7 +329,7 @@ def _phi(A: Array, *, order: int) -> Array:
     values = ((eye + xp.matmul(B, approximants[0]),) + approximants)[: order + 1]
     loop = jnp.sum(jnp.max(s, initial=0) > jnp.asarray(_SQUARING_LOOPS[:-1]))
     values = jax.lax.switch(loop, [partial(square, length) for length in _SQUARING_LOOPS], values)
-    return jnp.where(valid[..., None, None], values[order], jnp.nan)
+    return tuple(jnp.where(valid[..., None, None], value, jnp.nan) for value in values)
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +366,7 @@ class Lambda(ABC):
 
     A subclass is a frozen dataclass with the fields ``_expm``, ``_phi1`` and ``_phi2`` and
     defines ``state_dim``, ``lambda_multiply_left``, ``_dtype``, ``_operator``,
-    ``_action_paired`` and ``_solve_paired``.
+    ``_action_paired`` and ``_solve_paired``; ``_operators`` evaluates several functions at once.
     """
 
     @property
@@ -386,6 +386,10 @@ class Lambda(ABC):
     @abstractmethod
     def _operator(self, dt: Array, *, dtype: jnp.dtype, kind: str) -> Array:
         r""":math:`f(-dt_i\Lambda)` for every ``dt_i``, shape ``(m, R, R)``."""
+
+    def _operators(self, dt: Array, *, dtype: jnp.dtype, kinds: tuple[str, ...]) -> tuple[Array, ...]:
+        r""":math:`f(-dt_i\Lambda)` for every ``f`` in ``kinds``, each of shape ``(m, R, R)``."""
+        return tuple(self._operator(dt, dtype=dtype, kind=kind) for kind in kinds)
 
     @abstractmethod
     def _action_paired(self, dt: Array, x: Array, *, kind: str) -> Array:
@@ -592,7 +596,13 @@ class DenseLambda(Lambda):
         return m.T if transpose else m
 
     def _operator(self, dt: Array, *, dtype: jnp.dtype, kind: str) -> Array:
-        return _phi(-dt.astype(dtype)[:, None, None] * self._mat(dtype), order=_PHI_ORDER[kind])
+        return self._operators(dt, dtype=dtype, kinds=(kind,))[0]
+
+    def _operators(self, dt: Array, *, dtype: jnp.dtype, kinds: tuple[str, ...]) -> tuple[Array, ...]:
+        values = _phi(
+            -dt.astype(dtype)[:, None, None] * self._mat(dtype), order=max(_PHI_ORDER[k] for k in kinds)
+        )
+        return tuple(values[_PHI_ORDER[kind]] for kind in kinds)
 
     def _action_shared(self, dt: Array, x: Array, *, kind: str) -> Array:
         return _left_multiply(self._operator(dt[None], dtype=x.dtype, kind=kind)[0], x)
@@ -641,7 +651,7 @@ def _phi_chain_coeffs(rate: Array, nmax: int, dt: Array, dtype: jnp.dtype, *, or
     r"""First row of :math:`\varphi_k(-h(\lambda I-N))`, :math:`k` = ``order``; shape ``(m, n)``."""
     rdtype = jnp.finfo(dtype).dtype
     A = _real_jordan_A(rate.astype(rdtype), nmax, dt.astype(rdtype), rdtype)
-    return _phi(A, order=order).astype(dtype)[:, 0, :]
+    return _phi(A, order=order)[order].astype(dtype)[:, 0, :]
 
 
 def _shifted_coeffs(rate: Array, nmax: int, zeta: Array, dt: Array, dtype: jnp.dtype) -> Array:
@@ -681,7 +691,7 @@ def _osc_phi_coeffs(
     r"""Chain coefficients of :math:`\varphi_k(-hJ)`, :math:`k` = ``order``; ``(m, n, 2, 2)``."""
     rdtype = jnp.finfo(dtype).dtype
     A = _osc_jordan_A(decay.astype(rdtype), freq.astype(rdtype), nmax, dt.astype(rdtype), rdtype)
-    phi = _phi(A, order=order)
+    phi = _phi(A, order=order)[order]
     return phi[:, :2, :].reshape(dt.shape[0], 2, nmax, 2).transpose(0, 2, 1, 3).astype(dtype)
 
 
